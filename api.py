@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import threading
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -14,17 +15,27 @@ from rag.config import get_settings
 from rag.pipeline import SVURagPipeline
 
 _pipeline: SVURagPipeline | None = None
+_pipeline_lock = threading.Lock()
+
+
+def _init_pipeline() -> SVURagPipeline:
+    global _pipeline
+    if _pipeline is None:
+        with _pipeline_lock:
+            if _pipeline is None:
+                settings = get_settings()
+                pipeline = SVURagPipeline(settings=settings)
+                stats = pipeline.indexer.get_stats()
+                if stats["total_chunks"] == 0:
+                    # Auto-build if index directory is empty
+                    pipeline.build_index(reset=False)
+                _pipeline = pipeline
+    return _pipeline
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _pipeline
-    settings = get_settings()
-    _pipeline = SVURagPipeline(settings=settings)
-    stats = _pipeline.indexer.get_stats()
-    if stats["total_chunks"] == 0:
-        # Auto-build if index directory is empty
-        _pipeline.build_index(reset=False)
+    _init_pipeline()
     yield
 
 
@@ -64,9 +75,7 @@ class RetrieveRequest(BaseModel):
 
 
 def _get_pipeline() -> SVURagPipeline:
-    if _pipeline is None:
-        raise HTTPException(status_code=503, detail="RAG pipeline is not initialized yet.")
-    return _pipeline
+    return _init_pipeline()
 
 
 @app.get("/")

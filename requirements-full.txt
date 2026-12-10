@@ -2,6 +2,7 @@
 # - local multilingual-e5 embedding model (large download)
 # - Gemini answer generation (not exposed by this API)
 -r requirements.txt
+chromadb>=0.5.0
 sentence-transformers>=3.0.0
 torch>=2.2.0
 transformers>=4.40.0

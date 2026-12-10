@@ -16,11 +16,13 @@ The API performs **retrieval only**: it returns the most relevant admission chun
 ## Layout
 
 ```
+app.py                Vercel / ASGI FastAPI entrypoint (exports api.app)
 api.py                FastAPI application (/health, /stats, /retrieve)
-rag/                  Six-stage RAG library
+rag/                  Six-stage RAG library (with read-only SQLite fallback)
 data/                 SVU / SVNU / Study-in-Egypt JSON datasets (EN + AR)
 chroma_db/            Persisted ChromaDB index (shipped, no rebuild needed)
 test_api.py           Endpoint tests (pytest + FastAPI TestClient)
+test_ui/              Streamlit UI + test_ui/requirements.txt
 build_index.py        Rebuild the ChromaDB index from data/
 cli_test.py           CLI sanity check for retrieval (and optional generation)
 verify_api.py         Live-server smoke test
@@ -114,17 +116,25 @@ The tests start the app in-process with FastAPI's `TestClient` (no server, no AP
 
 See `.env.example`: embedding model, ChromaDB path/collection, chunking, `TOP_K`, `MIN_SIMILARITY_SCORE`, host and port.
 
+## Vercel deployment (FastAPI public endpoint)
+
+`app.py` exposes the FastAPI `app` for Vercel's Zero-Config Python/FastAPI runtime, and `rag/stage4_indexer.py` automatically reads `chroma_db/chroma.sqlite3` in read-only SQLite mode when `chromadb` is absent or the filesystem is read-only (keeping the serverless bundle lightweight).
+
+1. Import this repository in [Vercel](https://vercel.com/new) (branch `main`, Root Directory `.`).
+2. Deploy — Vercel detects `app.py` + `requirements.txt` automatically and gives you a public URL like `https://<your-app>.vercel.app`.
+3. Share these endpoints with the frontend team:
+   - `POST https://<your-app>.vercel.app/retrieve`
+   - `GET https://<your-app>.vercel.app/health`
+   - `GET https://<your-app>.vercel.app/docs`
+
 ## Streamlit Cloud deployment
 
-The Streamlit UI lives at `test_ui/streamlit_app.py` and can run the whole pipeline
-in-process (no FastAPI server needed): it reads the shipped `chroma_db/` index and
-falls back to model-free BM25 retrieval when the embedding model is absent.
+The Streamlit UI lives at `test_ui/streamlit_app.py` (with its dependencies in `test_ui/requirements.txt`) and can either call your deployed Vercel FastAPI endpoint or run in-process:
 
 1. Push this branch to GitHub.
-2. In <https://share.streamlit.io> choose **New app** → repo → branch
-   `streamlit-cloud` → main file `test_ui/streamlit_app.py`.
-3. No secrets are required: retrieval runs in-process using the shipped
-   `chroma_db/` index.
-
-`requirements.txt` already includes `streamlit`, which Streamlit Community
-Cloud installs automatically.
+2. In <https://share.streamlit.io> choose **New app** → repo → branch `main` → main file `test_ui/streamlit_app.py`.
+3. In **App settings → Secrets**, set your Vercel API URL so the UI uses the live FastAPI server instead of `http://127.0.0.1:8000`:
+   ```toml
+   API_BASE_URL = "https://<your-app>.vercel.app"
+   ```
+   (Leave `API_BASE_URL` unset to run retrieval in-process.)

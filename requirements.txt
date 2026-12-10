@@ -1,11 +1,8 @@
-# Endpoint dependencies (FastAPI retrieval API).
-# Optional extras (embedding model, Gemini generation): requirements-full.txt.
-chromadb>=0.5.0
+# Lightweight FastAPI retrieval API dependencies (used by Vercel & local API server).
+# Streamlit UI dependencies: test_ui/requirements.txt
+# Optional ChromaDB + local embedding model / Gemini generation: requirements-full.txt
 fastapi>=0.115.0,<0.125.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
 python-dotenv>=1.0.1
 requests>=2.31.0
-
-# Streamlit UI (test_ui/streamlit_app.py) - needed for Streamlit Community Cloud.
-streamlit>=1.30.0

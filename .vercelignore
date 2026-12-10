@@ -1,0 +1,24 @@
+# Exclude UI, tests, local tools, and vector HNSW binaries from Vercel serverless bundle
+.git/
+.venv/
+.pytest_cache/
+.streamlit/
+__pycache__/
+**/__pycache__/
+*.pyc
+test_ui/
+models/
+chroma_db/*/*.bin
+test_api.py
+verify_api.py
+cli_test.py
+build_index.py
+start_server.bat
+start_server.sh
+start_ui.bat
+start_ui.sh
+requirements-full.txt
+requirements-lite.txt
+.env
+.env.example
+README.md

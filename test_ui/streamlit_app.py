@@ -188,7 +188,7 @@ def fetch_health(url: str) -> dict[str, Any]:
     last_error = ""
     for attempt in range(3):
         try:
-            resp = requests.get(f"{url}/health", timeout=(1.5, 5))
+            resp = requests.get(f"{url}/health", timeout=(2, 8))
             if resp.status_code != 200:
                 return {"ok": False, "error": f"HTTP {resp.status_code}"}
             return {"ok": True, "data": resp.json()}
