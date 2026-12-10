@@ -1,4 +1,4 @@
-"""FastAPI REST API exposing the SVU & SVNU Bilingual RAG System."""
+"""FastAPI REST API exposing the SVU & SVNU Bilingual RAG retrieval system."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -29,13 +29,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="SVU & SVNU Admissions RAG API",
+    title="SVU & SVNU Admissions Retrieval API",
     description=(
-        "Bilingual (Arabic/English) Retrieval-Augmented Generation API for South Valley University "
-        "(Public - SVU) & South Valley National University (National - SVNU) admissions using "
-        "ChromaDB + multilingual-e5-base + Google AI Studio (Gemini)."
+        "Bilingual (Arabic/English) retrieval API for South Valley University (Public - SVU) & "
+        "South Valley National University (National - SVNU) admissions using ChromaDB + "
+        "multilingual-e5-base. Returns the most relevant admission chunks for a question."
     ),
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -63,10 +63,6 @@ class RetrieveRequest(BaseModel):
     )
 
 
-class AskRequest(RetrieveRequest):
-    pass
-
-
 def _get_pipeline() -> SVURagPipeline:
     if _pipeline is None:
         raise HTTPException(status_code=503, detail="RAG pipeline is not initialized yet.")
@@ -76,13 +72,12 @@ def _get_pipeline() -> SVURagPipeline:
 @app.get("/")
 def root() -> dict[str, Any]:
     return {
-        "service": "SVU & SVNU Admissions RAG API",
+        "service": "SVU & SVNU Admissions Retrieval API",
         "docs": "/docs",
         "endpoints": {
             "health": "GET /health",
             "stats": "GET /stats",
             "retrieve": "POST /retrieve",
-            "ask": "POST /ask",
         },
     }
 
@@ -95,8 +90,6 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "indexed_chunks": stats["total_chunks"],
         "embedding_model": pipeline.embedder.loaded_from,
-        "gemini_model": pipeline.settings.gemini_model,
-        "gemini_api_key_configured": pipeline.generator.is_api_key_configured(),
     }
 
 
@@ -128,27 +121,6 @@ def retrieve(req: RetrieveRequest) -> dict[str, Any]:
             for c in chunks
         ],
     }
-
-
-@app.post("/ask")
-def ask(
-    req: AskRequest,
-    x_gemini_api_key: str | None = Header(default=None, alias="X-Gemini-API-Key"),
-) -> dict[str, Any]:
-    pipeline = _get_pipeline()
-    try:
-        return pipeline.ask(
-            query=req.question,
-            top_k=req.top_k,
-            min_similarity=req.min_similarity,
-            university_type=req.university_type,
-            student_type=req.student_type,
-            api_key_override=x_gemini_api_key,
-        )
-    except RuntimeError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Generation failed: {exc}") from exc
 
 
 if __name__ == "__main__":

@@ -10,7 +10,6 @@ from .stage2_chunker import chunk_documents
 from .stage3_embedder import Embedder
 from .stage4_indexer import ChromaIndexer
 from .stage5_retriever import RetrievedChunk, Retriever
-from .stage6_generator import GeminiGenerator, detect_language, not_found_message
 
 
 class SVURagPipeline:
@@ -33,10 +32,19 @@ class SVURagPipeline:
             default_top_k=self.settings.top_k,
             min_similarity=self.settings.min_similarity_score,
         )
-        self.generator = GeminiGenerator(
-            default_api_key=self.settings.gemini_api_key,
-            model_name=self.settings.gemini_model,
-        )
+        self._generator = None
+
+    @property
+    def generator(self):
+        """Lazily create the Gemini generator; retrieval never imports it."""
+        if self._generator is None:
+            from .stage6_generator import GeminiGenerator
+
+            self._generator = GeminiGenerator(
+                default_api_key=self.settings.gemini_api_key,
+                model_name=self.settings.gemini_model,
+            )
+        return self._generator
 
     def build_index(self, reset: bool = True) -> dict[str, Any]:
         """Execute Stages 1 -> 2 -> 3 -> 4 and persist the ChromaDB index."""
@@ -83,6 +91,8 @@ class SVURagPipeline:
         api_key_override: str | None = None,
     ) -> dict[str, Any]:
         """Execute Stages 5 -> 6: Retrieve context and generate grounded bilingual answer."""
+        from .stage6_generator import detect_language, not_found_message
+
         lang = detect_language(query)
         chunks = self.retrieve(
             query=query,

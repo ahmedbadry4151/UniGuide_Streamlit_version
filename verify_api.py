@@ -54,22 +54,6 @@ def main() -> None:
         for c in ret_data["chunks"]:
             print(" ", c["chunk_id"], c["similarity"], c["metadata"]["college"], c["metadata"]["university_type"])
 
-        print("\n=== POST /ask (Out of scope Arabic) ===")
-        r_oos = requests.post(
-            f"{base}/ask",
-            json={"question": "ما هي عاصمة فرنسا؟"},
-            timeout=10,
-        )
-        print("Status:", r_oos.status_code)
-        print(json.dumps(r_oos.json(), indent=2, ensure_ascii=False))
-
-        print("\n=== POST /ask (In-scope without GEMINI_API_KEY configured) ===")
-        r_nokey = requests.post(
-            f"{base}/ask",
-            json={"question": "كيف يقدم الطالب المصري في كلية الهندسة؟"},
-            timeout=10,
-        )
-        print("Status:", r_nokey.status_code, "| Body:", r_nokey.json())
     finally:
         proc.terminate()
         try:

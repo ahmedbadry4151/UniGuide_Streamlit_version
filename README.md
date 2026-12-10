@@ -1,151 +1,115 @@
-# نظام RAG لإرشاد القبول في جامعة جنوب الوادي (الحكومية والأهلية)
-# SVU & SVNU Bilingual Admissions RAG System
+# SVU & SVNU Admissions Retrieval API
 
-نظام RAG متكامل (6 مراحل مطابقة للمخطط):
-1. **Load Docs** (`rag/stage1_loader.py`): تحميل ملفات JSON الخاصة بجامعة جنوب الوادي الأهلية (SVNU) والحكومية (SVU) ومسارات Study in Egypt.
-2. **Chunk** (`rag/stage2_chunker.py`): تقسيم النصوص مع الحفاظ على سياق الكلية ونوع الجامعة ونوع الطالب في كل Chunk.
-3. **Embed** (`rag/stage3_embedder.py`): يدعم وضعين:
-   - **الوضع الخفيف بدون موديل (افتراضي على جهازك `ALLOW_MODEL_DOWNLOAD=false`)**: يقرأ الـ chunks المفهرسة مباشرة من `chroma_db/` دون تحميل أي موديل تضمين ضخم (1.1 GB).
-   - **الوضع المتجهي الكامل**: عند وجود الموديل المحلي في `models/multilingual-e5-base` (كما في Lightning AI) يستخدم `intfloat/multilingual-e5-base`.
-4. **Index** (`rag/stage4_indexer.py`): حفظ الفهرس (Vector Index) بشكل دائم داخل **ChromaDB** في `chroma_db/`.
-5. **Retrieve** (`rag/stage5_retriever.py`): استرجاع أقرب الـ chunks مع فلتر عتبة التشابه (`MIN_SIMILARITY_SCORE`) لمنع الإجابات خارج البيانات.
-6. **Generate** (`rag/stage6_generator.py`): توليد الإجابة عبر **Google AI Studio (Gemini API)** مع Prompt صارم:
-   - سؤال بالإنجليزية ← إجابة بالإنجليزية.
-   - سؤال بالعربية ← إجابة بالعربية مع ترجمة المحتوى الإنجليزي بدقة.
-   - الالتزام التام بالبيانات المرفقة فقط، وإذا لم توجد الإجابة يرجع: `"أنا لا أجد ما أريد قوله لك"`.
+Bilingual (Arabic/English) retrieval API for admissions information at **South Valley University (SVU - الحكومية)** and **South Valley National University (SVNU - الأهلية)**, including the Study in Egypt international tracks.
 
----
+The API performs **retrieval only**: it returns the most relevant admission chunks for a question, with similarity scores and metadata filters. It does **not** call any LLM and needs **no API key**.
 
-## 1. وضع مفتاح Google AI Studio API
-افتح ملف `.env` وضع مفتاحك من [Google AI Studio](https://aistudio.google.com/apikey):
+## Pipeline
 
-```env
-GEMINI_API_KEY=ضع_مفتاح_API_هنا
-GEMINI_MODEL=gemini-2.5-flash
+1. **Load** (`rag/stage1_loader.py`): read the SVU/SVNU/Study-in-Egypt JSON documents from `data/`.
+2. **Chunk** (`rag/stage2_chunker.py`): split text while keeping college, university type and student type metadata.
+3. **Embed** (`rag/stage3_embedder.py`): optional local `intfloat/multilingual-e5-base`. When the model is absent (default), the service runs model-free on the persisted ChromaDB chunks.
+4. **Index** (`rag/stage4_indexer.py`): persist vectors in **ChromaDB** (`chroma_db/`).
+5. **Retrieve** (`rag/stage5_retriever.py`): top-k search with a similarity threshold and metadata filters.
+6. **Generate** (`rag/stage6_generator.py`): optional Gemini answer generation. **Not exposed by this API.**
+
+## Layout
+
+```
+api.py                FastAPI application (/health, /stats, /retrieve)
+rag/                  Six-stage RAG library
+data/                 SVU / SVNU / Study-in-Egypt JSON datasets (EN + AR)
+chroma_db/            Persisted ChromaDB index (shipped, no rebuild needed)
+test_api.py           Endpoint tests (pytest + FastAPI TestClient)
+build_index.py        Rebuild the ChromaDB index from data/
+cli_test.py           CLI sanity check for retrieval (and optional generation)
+verify_api.py         Live-server smoke test
+start_server.bat/sh   Local launchers
 ```
 
-*(يمكنك أيضاً إرسال المفتاح مع كل طلب في الهيدر `X-Gemini-API-Key` عند استدعاء الـ Endpoint.)*
-
----
-
-## 2. التشغيل على Lightning AI
-الفهرس (`chroma_db/`) والموديل (`models/multilingual-e5-base/`) جاهزان ومحفوظان بالفعل على Lightning Studio:
+## Setup
 
 ```bash
-cd /teamspace/studios/this_studio/svu_rag
-./start_server.sh
+python -m venv .venv
+.venv/Scripts/activate          # Windows
+# source .venv/bin/activate     # Linux / macOS
+pip install -r requirements.txt
+cp .env.example .env           # optional: edit paths / thresholds
 ```
 
-- التوثيق التفاعلي (Swagger UI): `http://localhost:8000/docs`
-- في Lightning Studio يمكنك فتح **Port 8000** من قائمة **Ports / API** للحصول على رابط عام تستخدمه في أي برنامج أو تطبيق آخر.
+The heavy embedding model is optional: `pip install -r requirements-full.txt` only if you want local vector embeddings.
 
----
-
-## 3. التحميل والتشغيل على جهازك (Windows / Local)
-يمكنك تحميل مجلد `svu_rag` كاملاً (أو ملف `svu_rag_bundle.tar.gz`) من Lightning Studio:
+## Run
 
 ```bash
-scp -r s_01m8aae052c5ayy7v059s6959x@ssh.lightning.ai:/teamspace/studios/this_studio/svu_rag .
-```
-*(مع استثناء `.venv` الخاص بـ Linux إذا أردت تحميل Bundle أخف عبر `svu_rag_bundle.tar.gz`)*
-
-على جهازك:
-1. تأكد من وجود Python 3.10–3.12.
-2. أنشئ بيئة وثبت المكتبات (أو شغّل `start_server.bat` مباشرة):
-   ```powershell
-   cd svu_rag
-   python -m venv .venv
-   .venv\Scripts\activate
-   pip install -r requirements-lite.txt
-   ```
-3. ضع `GEMINI_API_KEY` في `.env`.
-4. شغّل السيرفر:
-   ```powershell
-   uvicorn api:app --host 0.0.0.0 --port 8000
-   ```
-   *(لن يحتاج إلى تحميل الموديل الضخم أو إعادة بناء ChromaDB Index لأن `chroma_db/` موجود وجاهز مع المشروع بحجم أقل من 2 MB!)*
-
-لمزيد من التفاصيل عن الواجهة الجديدة راجع قسم **واجهة الاختبار (Streamlit)** بالأسفل.
-
----
-
-## 3.1 واجهة الاختبار (Streamlit UI)
-
-تم تحويل الواجهة الأمامية من HTML/CSS/JS إلى تطبيق **Streamlit** في `test_ui/streamlit_app.py`:
-
-- فحص حالة السيرفر عبر `GET /health` مع عرض عدد الـ Chunks والموديل وحالة مفتاح Gemini.
-- إرسال الطلبات إلى `POST /ask` أو `POST /retrieve` مع كل الفلاتر الاختيارية (`university_type`, `student_type`, `top_k`, `min_similarity`, والـ `X-Gemini-API-Key`).
-- عرض الإجابة والمصادر المسترجعة مع درجة التشابه، بالإضافة إلى الـ JSON الخام وأمر `curl` المكافئ وتبويب إحصائيات الفهرس (`GET /stats`).
-- أمثلة سريعة، وواجهة عربية RTL كاملة.
-
-**التشغيل السريع** (يشغّل الـ API تلقائياً في الخلفية إذا لم يكن يعمل):
-
-```powershell
-start_ui.bat
+uvicorn api:app --host 0.0.0.0 --port 8000
 ```
 
-أو يدوياً:
+Windows: `start_server.bat`. Interactive docs: <http://localhost:8000/docs>.
 
+## Endpoints
+
+### `GET /health`
+```json
+{"status": "ok", "indexed_chunks": 198, "embedding_model": "none (using persisted ChromaDB chunks without local embedding model)"}
+```
+
+### `GET /stats`
+Collection name, total chunks and the indexed colleges.
+
+### `POST /retrieve`
 ```bash
-streamlit run test_ui/streamlit_app.py
-```
-
----
-
-## 3.2 النشر على Streamlit Community Cloud
-
-التطبيق جاهز للنشر مباشرة من هذا الـ repo على [share.streamlit.io](https://share.streamlit.io):
-
-1. ارفع المشروع إلى GitHub (تم بالفعل مع `origin`).
-2. من [share.streamlit.io](https://share.streamlit.io) اضغط **New app** واختر:
-   - **Repository**: `ahmedbadry4151/UniGuide_Streamlit_version`
-   - **Branch**: `main`
-   - **Main file path**: `test_ui/streamlit_app.py`
-3. من **Advanced settings** اختر Python **3.11** أو **3.12**، ثم اضغط **Deploy**.
-4. بعد النشر افتح **Settings → Secrets** وأضف:
-
-   ```toml
-   GEMINI_API_KEY = "مفتاح_Google_AI_Studio"
-   ```
-
-   (بدونه يعمل الاسترجاع والفلترة عادي، لكن توليد الإجابة عبر Gemini يحتاج المفتاح.)
-
-**ملاحظات مهمة للاستقرار على Cloud:**
-
-- التطبيق يعمل في وضع **auto**: إذا لم يجد سيرفر API يعمل، يشغّل البايبلاين **داخل التطبيق نفسه** (in-process)، لذلك لا تحتاج استضافة FastAPI منفصلة على Cloud. يمكنك تغيير ذلك من مفتاح «طريقة التشغيل».
-- تأكد أن `chroma_db/` موجود في الـ repo (هو مضمّن بالفعل) لأنه يحتوي الفهرس الجاهز.
-- `requirements.txt` يحتوي فقط المتطلبات الخفيفة المطلوبة للتشغيل السحابي. الموديل المحلي للـ embeddings اختياري عبر `requirements-full.txt`.
-- `.env` و `.streamlit/secrets.toml` غير مرفوعين إلى الـ repo للأمان.
-
----
-
-## 4. استخدام الـ Endpoints من أي برنامج آخر
-
-### `POST /ask`
-```bash
-curl -X POST http://localhost:8000/ask \
+curl -X POST http://localhost:8000/retrieve \
   -H "Content-Type: application/json" \
-  -d '{"question": "ازاي اقدم في كلية الطب جامعة جنوب الوادي الأهلية كطالب وافد؟"}'
+  -d '{"question": "ازاي اقدم في كلية الطب جامعة جنوب الوادي الأهلية كطالب وافد؟", "top_k": 3}'
 ```
 
-مثال Python:
+Request body:
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `question` | string | yes | Arabic or English |
+| `top_k` | int 1–20 | no | default `TOP_K` (6) |
+| `min_similarity` | float 0–1 | no | default `MIN_SIMILARITY_SCORE` (0.69) |
+| `university_type` | string | no | `National`, `Public`, `Public / National` |
+| `student_type` | string | no | `Regular`, `International` |
+
+Response:
+```json
+{
+  "question": "...",
+  "count": 2,
+  "chunks": [
+    {
+      "chunk_id": "...",
+      "similarity": 0.9999,
+      "metadata": {"college": "...", "university_type": "National", "student_type": "International", "source_file": "..."},
+      "text": "..."
+    }
+  ]
+}
+```
+
+Python client:
 ```python
 import requests
 
 resp = requests.post(
-    "http://localhost:8000/ask",
-    json={"question": "How do I apply to Faculty of Engineering (SVU) as a regular student?"},
+    "http://localhost:8000/retrieve",
+    json={"question": "How do I apply to Faculty of Engineering (SVU) as a regular student?", "top_k": 3},
 )
-print(resp.json()["answer"])
+for chunk in resp.json()["chunks"]:
+    print(chunk["similarity"], chunk["metadata"]["college"], chunk["text"][:120])
 ```
 
-### `POST /retrieve`
-لاسترجاع الـ chunks فقط بدون استدعاء Gemini:
+## Tests
+
 ```bash
-curl -X POST http://localhost:8000/retrieve \
-  -H "Content-Type: application/json" \
-  -d '{"question": "كلية الحاسبات جامعة جنوب الوادي الأهلية", "top_k": 3}'
+pytest test_api.py -v
 ```
 
-### `GET /health` و `GET /stats`
-لفحص حالة الـ Index والموديل والإحصائيات.
+The tests start the app in-process with FastAPI's `TestClient` (no server, no API key) and cover health, stats, retrieval, filters, validation and the absence of any Gemini dependency at startup.
+
+## Configuration
+
+See `.env.example`: embedding model, ChromaDB path/collection, chunking, `TOP_K`, `MIN_SIMILARITY_SCORE`, host and port.

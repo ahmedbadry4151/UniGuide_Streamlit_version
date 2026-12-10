@@ -1,9 +1,6 @@
-# Light dependencies for the Streamlit UI and the FastAPI service.
-# This is the file Streamlit Community Cloud installs.
-# The heavy local embedding model is optional: see requirements-full.txt.
-streamlit>=1.30.0
+# Endpoint dependencies (FastAPI retrieval API).
+# Optional extras (embedding model, Gemini generation): requirements-full.txt.
 chromadb>=0.5.0
-google-genai>=1.0.0
 fastapi>=0.115.0,<0.125.0
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
