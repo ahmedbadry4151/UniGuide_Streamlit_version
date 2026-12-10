@@ -92,6 +92,33 @@ streamlit run test_ui/streamlit_app.py
 
 ---
 
+## 3.2 النشر على Streamlit Community Cloud
+
+التطبيق جاهز للنشر مباشرة من هذا الـ repo على [share.streamlit.io](https://share.streamlit.io):
+
+1. ارفع المشروع إلى GitHub (تم بالفعل مع `origin`).
+2. من [share.streamlit.io](https://share.streamlit.io) اضغط **New app** واختر:
+   - **Repository**: `ahmedbadry4151/UniGuide_Streamlit_version`
+   - **Branch**: `main`
+   - **Main file path**: `test_ui/streamlit_app.py`
+3. من **Advanced settings** اختر Python **3.11** أو **3.12**، ثم اضغط **Deploy**.
+4. بعد النشر افتح **Settings → Secrets** وأضف:
+
+   ```toml
+   GEMINI_API_KEY = "مفتاح_Google_AI_Studio"
+   ```
+
+   (بدونه يعمل الاسترجاع والفلترة عادي، لكن توليد الإجابة عبر Gemini يحتاج المفتاح.)
+
+**ملاحظات مهمة للاستقرار على Cloud:**
+
+- التطبيق يعمل في وضع **auto**: إذا لم يجد سيرفر API يعمل، يشغّل البايبلاين **داخل التطبيق نفسه** (in-process)، لذلك لا تحتاج استضافة FastAPI منفصلة على Cloud. يمكنك تغيير ذلك من مفتاح «طريقة التشغيل».
+- تأكد أن `chroma_db/` موجود في الـ repo (هو مضمّن بالفعل) لأنه يحتوي الفهرس الجاهز.
+- `requirements.txt` يحتوي فقط المتطلبات الخفيفة المطلوبة للتشغيل السحابي. الموديل المحلي للـ embeddings اختياري عبر `requirements-full.txt`.
+- `.env` و `.streamlit/secrets.toml` غير مرفوعين إلى الـ repo للأمان.
+
+---
+
 ## 4. استخدام الـ Endpoints من أي برنامج آخر
 
 ### `POST /ask`

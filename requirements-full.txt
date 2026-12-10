@@ -1,0 +1,7 @@
+# Full install: adds the local multilingual-e5 embedding model (large download).
+# Only needed when you want vector embeddings instead of the model-free ChromaDB mode.
+-r requirements.txt
+sentence-transformers>=3.0.0
+torch>=2.2.0
+transformers>=4.40.0
+huggingface-hub>=0.24.0

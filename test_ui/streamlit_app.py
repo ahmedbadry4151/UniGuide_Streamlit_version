@@ -13,13 +13,26 @@ from __future__ import annotations
 
 import html
 import json
+import os
+import sys
 import time
+from pathlib import Path
 from typing import Any
 
 import requests
 import streamlit as st
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
+BACKENDS = ["auto", "api", "in-process"]
+BACKEND_LABELS = {
+    "auto": "تلقائي (API إن كان متاحاً وإلا مباشر)",
+    "api": "API Server (FastAPI)",
+    "in-process": "مباشر داخل التطبيق (in-process)",
+}
 
 SAMPLES = [
     ("طب الأهلية (وافد)", "ازاي اقدم في كلية الطب جامعة جنوب الوادي الأهلية كطالب وافد؟"),
@@ -116,7 +129,7 @@ def init_state() -> None:
         "result": None,
         "stats": None,
         "stats_error": None,
-        "api_base_url": DEFAULT_BASE_URL,
+        "api_base_url": get_secret("API_BASE_URL", DEFAULT_BASE_URL),
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -135,6 +148,50 @@ def clear_form() -> None:
     """Runs as a button callback, before widgets are instantiated."""
     st.session_state["question"] = ""
     st.session_state["result"] = None
+
+
+def get_secret(name: str, default: str = "") -> str:
+    """Read from Streamlit secrets (Cloud) first, then environment variables."""
+    try:
+        value = st.secrets.get(name)
+    except Exception:
+        value = None
+    if value:
+        return str(value).strip()
+    return (os.getenv(name) or default).strip()
+
+
+def apply_secrets_to_env() -> None:
+    """Expose Streamlit secrets to the rag pipeline, which reads env vars."""
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL"):
+        value = get_secret(name)
+        if value:
+            os.environ.setdefault(name, value)
+
+
+@st.cache_resource(show_spinner=False)
+def get_pipeline():
+    """Load the RAG pipeline once per server process (used on Streamlit Cloud)."""
+    from rag.config import get_settings
+    from rag.pipeline import SVURagPipeline
+
+    return SVURagPipeline(settings=get_settings())
+
+
+def get_in_process_health() -> dict[str, Any]:
+    try:
+        pipeline = get_pipeline()
+        stats = pipeline.indexer.get_stats()
+        return {
+            "ok": True,
+            "data": {
+                "indexed_chunks": stats.get("total_chunks", 0),
+                "gemini_model": pipeline.settings.gemini_model,
+                "gemini_api_key_configured": pipeline.generator.is_api_key_configured(),
+            },
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 @st.cache_data(ttl=5, show_spinner=False)
@@ -172,6 +229,28 @@ def health_badge_html(health: dict[str, Any], url: str) -> str:
     )
 
 
+def in_process_health_badge_html(health: dict[str, Any]) -> str:
+    if health["ok"]:
+        data = health["data"]
+        key_status = (
+            "مفتاح Gemini مُعد"
+            if data.get("gemini_api_key_configured")
+            else "بدون مفتاح Gemini (أضفه في Secrets)"
+        )
+        meta = (
+            f"Chunks: {data.get('indexed_chunks', '-')} • "
+            f"Model: {data.get('gemini_model', '-')} • {key_status}"
+        )
+        return (
+            '<span class="ui-badge ok"><span class="dot"></span>الوضع المباشر جاهز (داخل التطبيق)</span>'
+            f'<span class="ui-meta">{html.escape(meta)}</span>'
+        )
+    return (
+        '<span class="ui-badge err"><span class="dot"></span>تعذر تحميل البايبلاين المباشر</span>'
+        f'<span class="ui-meta">{html.escape(health.get("error", ""))}</span>'
+    )
+
+
 def build_curl(url: str, payload: dict[str, Any], custom_key: str) -> str:
     body = json.dumps(payload, ensure_ascii=False).replace("'", "'\\''")
     lines = [
@@ -184,7 +263,74 @@ def build_curl(url: str, payload: dict[str, Any], custom_key: str) -> str:
     return "\n".join(lines)
 
 
-def send_request(mode: str, question: str, options: dict[str, Any], custom_key: str) -> None:
+def chunk_to_dict(chunk: Any) -> dict[str, Any]:
+    return {
+        "chunk_id": chunk.chunk_id,
+        "similarity": chunk.similarity,
+        "metadata": chunk.metadata,
+        "text": chunk.text,
+    }
+
+
+def run_in_process_request(
+    mode: str,
+    question: str,
+    options: dict[str, Any],
+    custom_key: str,
+    payload: dict[str, Any],
+    curl_cmd: str,
+    url: str,
+) -> None:
+    """Execute the request through the local pipeline (no API server needed)."""
+    started = time.perf_counter()
+    try:
+        pipeline = get_pipeline()
+        if mode == "retrieve":
+            chunks = pipeline.retrieve(
+                query=question,
+                top_k=options.get("top_k"),
+                min_similarity=options.get("min_similarity"),
+                university_type=options.get("university_type") or None,
+                student_type=options.get("student_type") or None,
+            )
+            data: Any = {
+                "question": question,
+                "count": len(chunks),
+                "chunks": [chunk_to_dict(c) for c in chunks],
+            }
+        else:
+            data = pipeline.ask(
+                query=question,
+                top_k=options.get("top_k"),
+                min_similarity=options.get("min_similarity"),
+                university_type=options.get("university_type") or None,
+                student_type=options.get("student_type") or None,
+                api_key_override=custom_key or None,
+            )
+        status = 200
+    except RuntimeError as exc:
+        data, status = {"detail": str(exc)}, 400
+    except Exception as exc:
+        data, status = {"detail": f"Generation failed: {exc}"}, 500
+
+    latency_ms = round((time.perf_counter() - started) * 1000)
+    st.session_state["result"] = {
+        "kind": "response",
+        "mode": mode,
+        "status": status,
+        "latency_ms": latency_ms,
+        "data": data,
+        "raw_text": json.dumps(data, ensure_ascii=False, indent=2, default=str),
+        "curl": curl_cmd,
+        "payload": payload,
+        "url": url,
+        "backend": "in-process",
+    }
+
+
+def send_request(
+    mode: str, question: str, options: dict[str, Any], custom_key: str, backend: str = "api"
+) -> None:
     url = f"{base_url()}/{ 'retrieve' if mode == 'retrieve' else 'ask' }"
     payload: dict[str, Any] = {"question": question}
     for key, value in options.items():
@@ -197,6 +343,9 @@ def send_request(mode: str, question: str, options: dict[str, Any], custom_key: 
         headers["X-Gemini-API-Key"] = effective_key
 
     curl_cmd = build_curl(url, payload, effective_key)
+    if backend == "in-process":
+        run_in_process_request(mode, question, options, effective_key, payload, curl_cmd, url)
+        return
     timeout = 60 if mode == "retrieve" else 120
     started = time.perf_counter()
 
@@ -219,6 +368,7 @@ def send_request(mode: str, question: str, options: dict[str, Any], custom_key: 
             "curl": curl_cmd,
             "payload": payload,
             "url": url,
+            "backend": "api",
         }
     except requests.RequestException as exc:
         latency_ms = round((time.perf_counter() - started) * 1000)
@@ -231,10 +381,22 @@ def send_request(mode: str, question: str, options: dict[str, Any], custom_key: 
             "curl": curl_cmd,
             "payload": payload,
             "url": url,
+            "backend": "api",
         }
 
 
-def load_stats() -> None:
+def load_stats(backend: str = "api") -> None:
+    if backend == "in-process":
+        try:
+            data = get_pipeline().indexer.get_stats()
+            if not isinstance(data, dict):
+                raise ValueError("unexpected /stats response")
+            st.session_state["stats"] = data
+            st.session_state["stats_error"] = None
+        except Exception as exc:
+            st.session_state["stats"] = None
+            st.session_state["stats_error"] = str(exc)
+        return
     try:
         resp = requests.get(f"{base_url()}/stats", timeout=10)
         resp.raise_for_status()
@@ -381,11 +543,11 @@ def render_formatted(result: dict[str, Any]) -> None:
         render_sources(chunks, f"الـ Chunks المسترجعة ({count}):")
 
 
-def render_stats() -> None:
+def render_stats(backend: str = "api") -> None:
     top = st.columns([1, 3])
     with top[0]:
         if st.button("تحديث الإحصائيات", key="refresh_stats", use_container_width=True):
-            load_stats()
+            load_stats(backend)
 
     if st.session_state.get("stats_error"):
         st.error(f"تعذر جلب الإحصائيات: {st.session_state['stats_error']}")
@@ -422,6 +584,7 @@ def main() -> None:
         layout="wide",
     )
     init_state()
+    apply_secrets_to_env()
     st.markdown(RTL_CSS, unsafe_allow_html=True)
 
     st.title("واجهة اختبار نظام القبول (SVU & SVNU RAG)")
@@ -429,6 +592,13 @@ def main() -> None:
 
     # --- Server connection ---
     with st.container(border=True):
+        backend_choice = st.radio(
+            "طريقة التشغيل (Backend)",
+            options=BACKENDS,
+            key="backend_mode",
+            horizontal=True,
+            format_func=lambda value: BACKEND_LABELS[value],
+        )
         cols = st.columns([2.2, 1.3, 1])
         with cols[0]:
             st.text_input("عنوان السيرفر", key="api_base_url", placeholder=DEFAULT_BASE_URL)
@@ -441,7 +611,20 @@ def main() -> None:
             st.caption(f"`:8000` افتراضي")
 
         health = fetch_health(base_url())
-        st.markdown(health_badge_html(health, base_url()), unsafe_allow_html=True)
+        if backend_choice == "api":
+            backend = "api"
+        elif backend_choice == "in-process":
+            backend = "in-process"
+        else:
+            backend = "api" if health["ok"] else "in-process"
+
+        if backend == "api":
+            st.markdown(health_badge_html(health, base_url()), unsafe_allow_html=True)
+        else:
+            local_health = get_in_process_health()
+            st.markdown(in_process_health_badge_html(local_health), unsafe_allow_html=True)
+            if health["ok"]:
+                st.caption("API متاح أيضاً على العنوان الحالي.")
 
     left, right = st.columns([1, 1.15], gap="large")
 
@@ -517,6 +700,7 @@ def main() -> None:
                             "min_similarity": float(min_similarity),
                         },
                         custom_key=gemini_key.strip(),
+                        backend=backend,
                     )
 
     # --- Response panel ---
@@ -551,7 +735,7 @@ def main() -> None:
                 st.code("# سيظهر أمر curl المكافئ هنا بعد إرسال الطلب", language="bash")
 
         with tab_stats:
-            render_stats()
+            render_stats(backend)
 
 
 if __name__ == "__main__":

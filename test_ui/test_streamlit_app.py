@@ -57,6 +57,7 @@ def test_url_without_scheme_is_normalized():
 
 def test_unreachable_server_shows_error_badge_without_crashing():
     at = run_app()
+    at.radio(key="backend_mode").set_value("api")
     at.text_input(key="api_base_url").set_value("http://127.0.0.1:9")
     at.run()
     assert not at.exception, at.exception
@@ -65,6 +66,7 @@ def test_unreachable_server_shows_error_badge_without_crashing():
 
 def test_invalid_url_string_does_not_crash():
     at = run_app()
+    at.radio(key="backend_mode").set_value("api")
     at.text_input(key="api_base_url").set_value("not a url")
     at.run()
     assert not at.exception, at.exception
@@ -125,6 +127,7 @@ def test_ask_out_of_scope_returns_fallback_answer():
 
 def test_network_error_is_handled():
     at = run_app()
+    at.radio(key="backend_mode").set_value("api")
     at.text_input(key="api_base_url").set_value("http://127.0.0.1:9")
     at.text_area(key="question").set_value("أي سؤال")
     submit_btn(at).click()
@@ -147,8 +150,73 @@ def test_stats_loads():
 
 def test_stats_error_when_server_unreachable():
     at = run_app()
+    at.radio(key="backend_mode").set_value("api")
     at.text_input(key="api_base_url").set_value("http://127.0.0.1:9")
     at.button(key="refresh_stats").click()
     at.run()
     assert not at.exception, at.exception
     assert at.session_state["stats_error"]
+
+
+# --- Backend selection: API server vs in-process pipeline -----------------
+
+QUESTION = "كيف يقدم الطالب المصري في كلية الهندسة؟"
+
+
+def submit_retrieve(at: AppTest, question: str = QUESTION) -> None:
+    at.radio(key="endpoint_mode").set_value("retrieve")
+    at.text_area(key="question").set_value(question)
+    submit_btn(at).click()
+    at.run()
+    assert not at.exception, at.exception
+
+
+def test_in_process_retrieve_works_without_api():
+    """The deployed Streamlit Cloud app has no local FastAPI server."""
+    at = run_app()
+    at.text_input(key="api_base_url").set_value("http://127.0.0.1:9")
+    at.radio(key="backend_mode").set_value("in-process")
+    submit_retrieve(at)
+    result = at.session_state["result"]
+    assert result["backend"] == "in-process"
+    assert result["status"] == 200
+    assert result["data"]["chunks"]
+    assert "Similarity:" in rendered_markdown(at)
+
+
+def test_auto_falls_back_to_in_process_when_api_unreachable():
+    at = run_app()
+    at.text_input(key="api_base_url").set_value("http://127.0.0.1:9")
+    at.radio(key="backend_mode").set_value("auto")
+    submit_retrieve(at)
+    assert at.session_state["result"]["backend"] == "in-process"
+
+
+@requires_api
+def test_auto_uses_api_when_available():
+    at = run_app()
+    at.radio(key="backend_mode").set_value("auto")
+    submit_retrieve(at)
+    assert at.session_state["result"]["backend"] == "api"
+
+
+def test_in_process_stats():
+    at = run_app()
+    at.radio(key="backend_mode").set_value("in-process")
+    at.button(key="refresh_stats").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["stats"]["total_chunks"] > 0
+
+
+def test_in_process_ask_without_key_returns_error_box_not_crash():
+    at = run_app()
+    at.radio(key="backend_mode").set_value("in-process")
+    at.text_area(key="question").set_value(QUESTION)
+    submit_btn(at).click()
+    at.run()
+    assert not at.exception, at.exception
+    result = at.session_state["result"]
+    assert result["backend"] == "in-process"
+    assert result["status"] == 400
+    assert "حدث خطأ" in rendered_markdown(at)
