@@ -113,3 +113,18 @@ The tests start the app in-process with FastAPI's `TestClient` (no server, no AP
 ## Configuration
 
 See `.env.example`: embedding model, ChromaDB path/collection, chunking, `TOP_K`, `MIN_SIMILARITY_SCORE`, host and port.
+
+## Streamlit Cloud deployment
+
+The Streamlit UI lives at `test_ui/streamlit_app.py` and can run the whole pipeline
+in-process (no FastAPI server needed): it reads the shipped `chroma_db/` index and
+falls back to model-free BM25 retrieval when the embedding model is absent.
+
+1. Push this branch to GitHub.
+2. In <https://share.streamlit.io> choose **New app** → repo → branch
+   `streamlit-cloud` → main file `test_ui/streamlit_app.py`.
+3. Add `GEMINI_API_KEY` under **Advanced settings → Secrets** (only needed for
+   `/ask` answer generation; retrieval works without it).
+
+`requirements.txt` already includes `streamlit` and `google-genai`, which
+Streamlit Community Cloud installs automatically.
