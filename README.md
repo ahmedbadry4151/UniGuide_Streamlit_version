@@ -123,8 +123,8 @@ falls back to model-free BM25 retrieval when the embedding model is absent.
 1. Push this branch to GitHub.
 2. In <https://share.streamlit.io> choose **New app** → repo → branch
    `streamlit-cloud` → main file `test_ui/streamlit_app.py`.
-3. Add `GEMINI_API_KEY` under **Advanced settings → Secrets** (only needed for
-   `/ask` answer generation; retrieval works without it).
+3. No secrets are required: retrieval runs in-process using the shipped
+   `chroma_db/` index.
 
-`requirements.txt` already includes `streamlit` and `google-genai`, which
-Streamlit Community Cloud installs automatically.
+`requirements.txt` already includes `streamlit`, which Streamlit Community
+Cloud installs automatically.

@@ -100,7 +100,6 @@ def test_clear_button_resets_question_without_exception():
 @requires_api
 def test_retrieve_returns_chunks_without_optional_filters():
     at = run_app()
-    at.radio(key="endpoint_mode").set_value("retrieve")
     at.text_area(key="question").set_value("كيف يقدم الطالب المصري في كلية الهندسة؟")
     submit_btn(at).click()
     at.run()
@@ -111,19 +110,6 @@ def test_retrieve_returns_chunks_without_optional_filters():
     assert "university_type" not in result["payload"]
     assert "student_type" not in result["payload"]
     assert "Similarity:" in rendered_markdown(at)
-
-
-@requires_api
-def test_ask_out_of_scope_returns_fallback_answer():
-    at = run_app()
-    at.radio(key="backend_mode").set_value("in-process")
-    at.text_area(key="question").set_value("ما هي عاصمة فرنسا؟")
-    submit_btn(at).click()
-    at.run()
-    assert not at.exception, at.exception
-    result = at.session_state["result"]
-    assert result["status"] == 200
-    assert result["data"]["grounded"] is False
 
 
 def test_network_error_is_handled():
@@ -165,11 +151,17 @@ QUESTION = "كيف يقدم الطالب المصري في كلية الهندس
 
 
 def submit_retrieve(at: AppTest, question: str = QUESTION) -> None:
-    at.radio(key="endpoint_mode").set_value("retrieve")
     at.text_area(key="question").set_value(question)
     submit_btn(at).click()
     at.run()
     assert not at.exception, at.exception
+
+
+def test_ui_is_retrieval_only():
+    """The /ask (Gemini generation) mode was removed from the UI."""
+    at = run_app()
+    assert not [r for r in at.radio if r.key == "endpoint_mode"]
+    assert not [t for t in at.text_input if t.key == "gemini_key"]
 
 
 def test_in_process_retrieve_works_without_api():
@@ -208,16 +200,3 @@ def test_in_process_stats():
     at.run()
     assert not at.exception, at.exception
     assert at.session_state["stats"]["total_chunks"] > 0
-
-
-def test_in_process_ask_without_key_returns_error_box_not_crash():
-    at = run_app()
-    at.radio(key="backend_mode").set_value("in-process")
-    at.text_area(key="question").set_value(QUESTION)
-    submit_btn(at).click()
-    at.run()
-    assert not at.exception, at.exception
-    result = at.session_state["result"]
-    assert result["backend"] == "in-process"
-    assert result["status"] == 400
-    assert "حدث خطأ" in rendered_markdown(at)

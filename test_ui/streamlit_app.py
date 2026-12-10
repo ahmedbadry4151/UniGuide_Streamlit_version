@@ -2,7 +2,7 @@
 
 A one-to-one replacement for the old HTML/CSS/JS page in this folder:
 - health check of the FastAPI server
-- POST /ask and POST /retrieve with all optional filters
+- POST /retrieve with all optional filters
 - formatted answer + sources, raw JSON, equivalent curl command, GET /stats
 
 Run with:
@@ -161,14 +161,6 @@ def get_secret(name: str, default: str = "") -> str:
     return (os.getenv(name) or default).strip()
 
 
-def apply_secrets_to_env() -> None:
-    """Expose Streamlit secrets to the rag pipeline, which reads env vars."""
-    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL"):
-        value = get_secret(name)
-        if value:
-            os.environ.setdefault(name, value)
-
-
 @st.cache_resource(show_spinner=False)
 def get_pipeline():
     """Load the RAG pipeline once per server process (used on Streamlit Cloud)."""
@@ -184,11 +176,7 @@ def get_in_process_health() -> dict[str, Any]:
         stats = pipeline.indexer.get_stats()
         return {
             "ok": True,
-            "data": {
-                "indexed_chunks": stats.get("total_chunks", 0),
-                "gemini_model": pipeline.settings.gemini_model,
-                "gemini_api_key_configured": pipeline.generator.is_api_key_configured(),
-            },
+            "data": {"indexed_chunks": stats.get("total_chunks", 0)},
         }
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -214,11 +202,7 @@ def fetch_health(url: str) -> dict[str, Any]:
 def health_badge_html(health: dict[str, Any], url: str) -> str:
     if health["ok"]:
         data = health["data"]
-        key_status = "مفتاح Gemini مُعد" if data.get("gemini_api_key_configured") else "بدون مفتاح Gemini في .env"
-        meta = (
-            f"Chunks: {data.get('indexed_chunks', '-')} • "
-            f"Model: {data.get('gemini_model', '-')} • {key_status}"
-        )
+        meta = f"Chunks: {data.get('indexed_chunks', '-')}"
         return (
             '<span class="ui-badge ok"><span class="dot"></span>السيرفر متصل وجاهز</span>'
             f'<span class="ui-meta">{html.escape(meta)}</span>'
@@ -232,15 +216,7 @@ def health_badge_html(health: dict[str, Any], url: str) -> str:
 def in_process_health_badge_html(health: dict[str, Any]) -> str:
     if health["ok"]:
         data = health["data"]
-        key_status = (
-            "مفتاح Gemini مُعد"
-            if data.get("gemini_api_key_configured")
-            else "بدون مفتاح Gemini (أضفه في Secrets)"
-        )
-        meta = (
-            f"Chunks: {data.get('indexed_chunks', '-')} • "
-            f"Model: {data.get('gemini_model', '-')} • {key_status}"
-        )
+        meta = f"Chunks: {data.get('indexed_chunks', '-')}"
         return (
             '<span class="ui-badge ok"><span class="dot"></span>الوضع المباشر جاهز (داخل التطبيق)</span>'
             f'<span class="ui-meta">{html.escape(meta)}</span>'
@@ -251,16 +227,15 @@ def in_process_health_badge_html(health: dict[str, Any]) -> str:
     )
 
 
-def build_curl(url: str, payload: dict[str, Any], custom_key: str) -> str:
+def build_curl(url: str, payload: dict[str, Any]) -> str:
     body = json.dumps(payload, ensure_ascii=False).replace("'", "'\\''")
-    lines = [
-        f'curl -X POST "{url}" \\',
-        '  -H "Content-Type: application/json" \\',
-    ]
-    if custom_key:
-        lines.append(f'  -H "X-Gemini-API-Key: {custom_key}" \\')
-    lines.append(f"  -d '{body}'")
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            f'curl -X POST "{url}" \\',
+            '  -H "Content-Type: application/json" \\',
+            f"  -d '{body}'",
+        ]
+    )
 
 
 def chunk_to_dict(chunk: Any) -> dict[str, Any]:
@@ -273,50 +248,36 @@ def chunk_to_dict(chunk: Any) -> dict[str, Any]:
 
 
 def run_in_process_request(
-    mode: str,
     question: str,
     options: dict[str, Any],
-    custom_key: str,
     payload: dict[str, Any],
     curl_cmd: str,
     url: str,
 ) -> None:
-    """Execute the request through the local pipeline (no API server needed)."""
+    """Execute the retrieval through the local pipeline (no API server needed)."""
     started = time.perf_counter()
     try:
         pipeline = get_pipeline()
-        if mode == "retrieve":
-            chunks = pipeline.retrieve(
-                query=question,
-                top_k=options.get("top_k"),
-                min_similarity=options.get("min_similarity"),
-                university_type=options.get("university_type") or None,
-                student_type=options.get("student_type") or None,
-            )
-            data: Any = {
-                "question": question,
-                "count": len(chunks),
-                "chunks": [chunk_to_dict(c) for c in chunks],
-            }
-        else:
-            data = pipeline.ask(
-                query=question,
-                top_k=options.get("top_k"),
-                min_similarity=options.get("min_similarity"),
-                university_type=options.get("university_type") or None,
-                student_type=options.get("student_type") or None,
-                api_key_override=custom_key or None,
-            )
+        chunks = pipeline.retrieve(
+            query=question,
+            top_k=options.get("top_k"),
+            min_similarity=options.get("min_similarity"),
+            university_type=options.get("university_type") or None,
+            student_type=options.get("student_type") or None,
+        )
+        data: Any = {
+            "question": question,
+            "count": len(chunks),
+            "chunks": [chunk_to_dict(c) for c in chunks],
+        }
         status = 200
-    except RuntimeError as exc:
-        data, status = {"detail": str(exc)}, 400
     except Exception as exc:
-        data, status = {"detail": f"Generation failed: {exc}"}, 500
+        data, status = {"detail": str(exc)}, 500
 
     latency_ms = round((time.perf_counter() - started) * 1000)
     st.session_state["result"] = {
         "kind": "response",
-        "mode": mode,
+        "mode": "retrieve",
         "status": status,
         "latency_ms": latency_ms,
         "data": data,
@@ -329,24 +290,20 @@ def run_in_process_request(
 
 
 def send_request(
-    mode: str, question: str, options: dict[str, Any], custom_key: str, backend: str = "api"
+    question: str, options: dict[str, Any], backend: str = "api"
 ) -> None:
-    url = f"{base_url()}/{ 'retrieve' if mode == 'retrieve' else 'ask' }"
+    url = f"{base_url()}/retrieve"
     payload: dict[str, Any] = {"question": question}
     for key, value in options.items():
         if value is not None and value != "":
             payload[key] = value
 
     headers = {"Content-Type": "application/json"}
-    effective_key = custom_key if mode == "ask" else ""
-    if effective_key:
-        headers["X-Gemini-API-Key"] = effective_key
-
-    curl_cmd = build_curl(url, payload, effective_key)
+    curl_cmd = build_curl(url, payload)
     if backend == "in-process":
-        run_in_process_request(mode, question, options, effective_key, payload, curl_cmd, url)
+        run_in_process_request(question, options, payload, curl_cmd, url)
         return
-    timeout = 60 if mode == "retrieve" else 120
+    timeout = 60
     started = time.perf_counter()
 
     try:
@@ -360,7 +317,7 @@ def send_request(
             raw_text = resp.text
         st.session_state["result"] = {
             "kind": "response",
-            "mode": mode,
+            "mode": "retrieve",
             "status": resp.status_code,
             "latency_ms": latency_ms,
             "data": data,
@@ -374,7 +331,7 @@ def send_request(
         latency_ms = round((time.perf_counter() - started) * 1000)
         st.session_state["result"] = {
             "kind": "network_error",
-            "mode": mode,
+            "mode": "retrieve",
             "latency_ms": latency_ms,
             "error": str(exc),
             "raw_text": json.dumps({"error": str(exc)}, ensure_ascii=False, indent=2),
@@ -423,11 +380,6 @@ def render_metrics(result: dict[str, Any]) -> None:
         if isinstance(data, dict):
             if data.get("language"):
                 pills.append((f"Lang: {data['language']}", ""))
-            if result["mode"] == "ask" and isinstance(data.get("grounded"), bool):
-                pills.append(
-                    ("Grounded: true" if data["grounded"] else "Grounded: false",
-                     "ok" if data["grounded"] else "warn")
-                )
             count: int | None = None
             if isinstance(data.get("sources"), list):
                 count = len(data["sources"])
@@ -515,32 +467,9 @@ def render_formatted(result: dict[str, Any]) -> None:
         )
         return
 
-    if result["mode"] == "ask":
-        answer = html.escape(str(data.get("answer", "")))
-        reason = html.escape(str(data.get("reason") or "ok"))
-        box_class = "answer-box not-grounded" if data.get("grounded") is False else "answer-box"
-        st.markdown(
-            f'<div class="{box_class}">'
-            f'<p class="answer-title">الإجابة ({reason})</p>'
-            f'<p class="answer-text">{answer}</p>'
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        stages = data.get("pipeline_stages")
-        if isinstance(stages, list) and stages:
-            tags = "".join(f'<span class="stage-tag">{html.escape(str(s))}</span>' for s in stages)
-            st.markdown(
-                '<p class="answer-title">مراحل البايبلاين المنفذة:</p>' + tags,
-                unsafe_allow_html=True,
-            )
-        render_sources(
-            data.get("sources") if isinstance(data.get("sources"), list) else [],
-            f"المصادر المسترجعة ({len(data.get('sources') or [])}):",
-        )
-    else:
-        chunks = data.get("chunks") if isinstance(data.get("chunks"), list) else []
-        count = data.get("count", len(chunks))
-        render_sources(chunks, f"الـ Chunks المسترجعة ({count}):")
+    chunks = data.get("chunks") if isinstance(data.get("chunks"), list) else []
+    count = data.get("count", len(chunks))
+    render_sources(chunks, f"الـ Chunks المسترجعة ({count}):")
 
 
 def render_stats(backend: str = "api") -> None:
@@ -584,11 +513,10 @@ def main() -> None:
         layout="wide",
     )
     init_state()
-    apply_secrets_to_env()
     st.markdown(RTL_CSS, unsafe_allow_html=True)
 
     st.title("واجهة اختبار نظام القبول (SVU & SVNU RAG)")
-    st.caption("اختبار مباشر لـ Endpoints الـ API وعرض الإجابة والمصادر والـ JSON الخام بدل Curl")
+    st.caption("اختبار مباشر لـ Endpoint الاسترجاع وعرض المصادر والـ JSON الخام بدل Curl")
 
     # --- Server connection ---
     with st.container(border=True):
@@ -640,16 +568,6 @@ def main() -> None:
                     st.session_state["question"] = sample
 
         with st.form("rag_form"):
-            mode = st.radio(
-                "نوع الطلب (Endpoint)",
-                key="endpoint_mode",
-                options=["ask", "retrieve"],
-                format_func=lambda value: (
-                    "POST /ask — إجابة كاملة (استرجاع + توليد عبر Gemini)"
-                    if value == "ask"
-                    else "POST /retrieve — استرجاع فقط (بدون Gemini)"
-                ),
-            )
             question = st.text_area(
                 "السؤال (عربي أو إنجليزي) *",
                 key="question",
@@ -674,13 +592,6 @@ def main() -> None:
                         "حد التشابه (min_similarity)", min_value=0.0, max_value=1.0,
                         value=0.69, step=0.01, format="%.2f", key="min_similarity",
                     )
-                gemini_key = st.text_input(
-                    "مفتاح X-Gemini-API-Key مخصص (اختياري)",
-                    key="gemini_key",
-                    type="password",
-                    help="يُرسل في الهيدر X-Gemini-API-Key فقط عند كتابته هنا.",
-                )
-
             submitted = st.form_submit_button("إرسال الطلب", type="primary", use_container_width=True)
 
         st.button("مسح", on_click=clear_form, use_container_width=True)
@@ -691,7 +602,6 @@ def main() -> None:
             else:
                 with st.spinner("جاري إرسال الطلب..."):
                     send_request(
-                        mode=mode,
                         question=question.strip(),
                         options={
                             "university_type": university_type,
@@ -699,7 +609,6 @@ def main() -> None:
                             "top_k": int(top_k),
                             "min_similarity": float(min_similarity),
                         },
-                        custom_key=gemini_key.strip(),
                         backend=backend,
                     )
 

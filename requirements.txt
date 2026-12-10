@@ -8,6 +8,4 @@ python-dotenv>=1.0.1
 requests>=2.31.0
 
 # Streamlit UI (test_ui/streamlit_app.py) - needed for Streamlit Community Cloud.
-# google-genai is only used by /ask answer generation; retrieval works without it.
 streamlit>=1.30.0
-google-genai>=1.0.0
