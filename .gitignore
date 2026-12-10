@@ -1,0 +1,15 @@
+# Environment / secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local model weights (downloaded separately)
+models/
+
+# Logs / OS files
+*.log
+.DS_Store
